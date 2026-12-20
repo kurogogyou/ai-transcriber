@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Transcribe from a machine without a GPU, with nothing staged on the GPU host.
 #
+# Default target since 2026-12-20: MIKASA, which is always on and serves the
+# transcribe role on its own T1000 (int8, ~4.8x realtime with diarization on a
+# 17.5-min meeting). Whatever owns MIKASA's 127.0.0.1:8090/8083 answers: its local
+# broker, or the tunnel gpu_job.sh opens to Scully/SASHA for a heavy job. So Colette
+# never wakes or powers off anything; MIKASA decides. TRANSCRIBE_GPU_HOST=scully
+# (or sasha) still targets a big card directly, with the wake/lease logic below.
+#
 # Opens an SSH tunnel to the broker (8090) and the transcribe worker (8083) on
 # the GPU host, then runs transcribe_via_broker.py --upload, which streams each
 # file's audio track through it. Same arguments as whisper-batch-transcribe.sh.
@@ -30,8 +37,8 @@
 # it cannot be honoured across a reboot, and it is only ever taken by a run that
 # did the waking: a host that was already up belongs to whoever turned it on.
 #
-# Env: TRANSCRIBE_GPU_HOST (ssh alias, default scully; must also be a `wake`
-# node name), GPU_BROKER_SRC (a local gpu-broker checkout for its client,
+# Env: TRANSCRIBE_GPU_HOST (ssh alias, default mikasa; scully/sasha must also be
+# `wake` node names), GPU_BROKER_SRC (a local gpu-broker checkout for its client,
 # default /opt/brain/src/gpu-broker), TRANSCRIBE_PY (interpreter with
 # `requests`, default python3), TRANSCRIBE_WAKE (default ~/bin/wake),
 # TRANSCRIBE_KEEP_ON=1 (leave a host this run woke powered on, and lease it),
@@ -40,7 +47,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HOST="${TRANSCRIBE_GPU_HOST:-scully}"
+HOST="${TRANSCRIBE_GPU_HOST:-mikasa}"
 PY="${TRANSCRIBE_PY:-python3}"
 WAKE="${TRANSCRIBE_WAKE:-$HOME/bin/wake}"
 KEEP_ON="${TRANSCRIBE_KEEP_ON:-0}"
