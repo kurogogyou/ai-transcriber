@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 # Transcribe from a machine without a GPU, with nothing staged on the GPU host.
 #
-# Default target since 2026-12-20: MIKASA, which is always on and serves the
+# Routing by duration (2026-12-20, Mario): with TRANSCRIBE_GPU_HOST unset, the audio this
+# run would actually transcribe (files without a transcript yet, summed by
+# transcribe_via_broker.py --pending-seconds) picks the host. Up to
+# TRANSCRIBE_MIKASA_MAX_MIN (default 30) minutes -> MIKASA, no wake. Longer -> Scully, or
+# SASHA if Scully does not wake: a wake costs ~2-4 Wh, MIKASA ~0.28 Wh per audio minute
+# against Scully's ~0.17, so the break-even is ~30 min (brain vault
+# self-hosted-brain-sovereignty/context/transcription-energy-per-host-2026-12.md).
+# Setting TRANSCRIBE_GPU_HOST pins the host and skips the rule.
+#
+# MIKASA is always on and serves the
 # transcribe role on its own T1000 (int8, ~4.8x realtime with diarization on a
 # 17.5-min meeting). Whatever owns MIKASA's 127.0.0.1:8090/8083 answers: its local
 # broker, or the tunnel gpu_job.sh opens to Scully/SASHA for a heavy job. So Colette
@@ -47,13 +56,26 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HOST="${TRANSCRIBE_GPU_HOST:-mikasa}"
 PY="${TRANSCRIBE_PY:-python3}"
+MIKASA_MAX_S=$(( ${TRANSCRIBE_MIKASA_MAX_MIN:-30} * 60 ))
+if [ -n "${TRANSCRIBE_GPU_HOST:-}" ]; then
+    HOST="$TRANSCRIBE_GPU_HOST"; CANDIDATES=("$HOST")
+else
+    pending="$("$PY" "$SCRIPT_DIR/transcribe_via_broker.py" --pending-seconds "$@" 2>/dev/null | tail -n1)"
+    if [[ "$pending" =~ ^[0-9]+$ ]] && (( pending > MIKASA_MAX_S )); then
+        CANDIDATES=(scully sasha)
+        echo "routing: $((pending / 60)) min of audio pending (> $((MIKASA_MAX_S / 60))) -> a big card (scully, else sasha)" >&2
+    else
+        CANDIDATES=(mikasa)
+        [[ "$pending" =~ ^[0-9]+$ ]] && echo "routing: $((pending / 60)) min of audio pending -> mikasa" >&2 \
+            || echo "routing: could not size the input -> mikasa" >&2
+    fi
+    HOST="${CANDIDATES[0]}"
+fi
 WAKE="${TRANSCRIBE_WAKE:-$HOME/bin/wake}"
 KEEP_ON="${TRANSCRIBE_KEEP_ON:-0}"
 RELEASE="${TRANSCRIBE_RELEASE:-0}"
 LEASE_DIR="${TRANSCRIBE_LEASE_DIR:-${XDG_RUNTIME_DIR:-/tmp}}"
-LEASE="$LEASE_DIR/transcribe-lease-$HOST"
 PORTS=(8090 8083)   # broker, then the transcribe role's port in roles.yaml
 
 if [ "$KEEP_ON" = 1 ] && [ "$RELEASE" = 1 ]; then
@@ -99,14 +121,20 @@ lease_take() {
 lease_drop() { rm -f "$LEASE"; }
 
 woke=0
-if ! up; then
+for HOST in "${CANDIDATES[@]}"; do
+    LEASE="$LEASE_DIR/transcribe-lease-$HOST"
+    up && break
     [ -x "$WAKE" ] || { echo "ERROR: $HOST is down and $WAKE is missing, so it cannot be woken." >&2; exit 2; }
     echo "$HOST is down; waking it (WoL)..." >&2
-    "$WAKE" --wait "$HOST" >&2 || { echo "ERROR: $HOST did not wake." >&2; exit 3; }
-    woke=1
-    # The host was off, so any lease on disk is for a boot that no longer exists.
-    lease_drop
-fi
+    if "$WAKE" --wait "$HOST" >&2; then
+        woke=1
+        # The host was off, so any lease on disk is for a boot that no longer exists.
+        lease_drop
+        break
+    fi
+    echo "WARN: $HOST did not wake." >&2
+    [ "$HOST" = "${CANDIDATES[-1]}" ] && { echo "ERROR: no GPU host woke (${CANDIDATES[*]})." >&2; exit 3; }
+done
 
 ctl="$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/transcribe-tunnel.XXXXXX")"
 tunnel=0

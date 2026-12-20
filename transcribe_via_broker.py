@@ -183,6 +183,10 @@ def main() -> int:
                    help="Custom output directory (default: auto-generated in script dir)")
     p.add_argument("--upload", action="store_true",
                    help="Send the audio bytes instead of a path (run via transcribe_remote.sh)")
+    p.add_argument("--pending-seconds", action="store_true",
+                   help="print the total duration (s) of the files this run would transcribe "
+                        "(those without a transcript yet) and exit; contacts no broker. "
+                        "transcribe_remote.sh routes on it (2026-12-20)")
     p.add_argument("input_folder", help="Folder containing media files (recursed)")
     p.add_argument("model_size", nargs="?", default=PINNED_MODEL,
                    help=f"(legacy positional; ignored — broker pins {PINNED_MODEL} server-side)")
@@ -211,6 +215,20 @@ def main() -> int:
         if diarize:
             suffix += "_diarized"
         output_root = script_dir / "output" / suffix
+    if args.pending_seconds:
+        total = 0.0
+        for f in discover_files(input_root, ext_filter):
+            d, _ = output_dir_for(f, input_root, output_root)
+            if (d / f"{f.stem}.txt").exists():
+                continue
+            try:
+                out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                      "-of", "csv=p=0", str(f)], capture_output=True, text=True, timeout=60)
+                total += float(out.stdout.strip() or 0)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                sys.stderr.write(f"WARN: no duration for {f}\n")
+        print(int(total))
+        return 0
     output_root.mkdir(parents=True, exist_ok=True)
 
     log_path = output_root / f"transcription_{time.strftime('%Y-%m-%d_%H%M%S')}.log"
