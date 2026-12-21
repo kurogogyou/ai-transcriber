@@ -4,10 +4,11 @@
 # Routing by duration (2026-12-20, Mario): with TRANSCRIBE_GPU_HOST unset, the audio this
 # run would actually transcribe (files without a transcript yet, summed by
 # transcribe_via_broker.py --pending-seconds) picks the host. Up to
-# TRANSCRIBE_MIKASA_MAX_MIN (default 30) minutes -> MIKASA, no wake. Longer -> Scully, or
-# SASHA if Scully does not wake: a wake costs ~2-4 Wh, MIKASA ~0.28 Wh per audio minute
-# against Scully's ~0.17, so the break-even is ~30 min (brain vault
-# self-hosted-brain-sovereignty/context/transcription-energy-per-host-2026-12.md).
+# TRANSCRIBE_MIKASA_MAX_MIN (default 15) minutes -> MIKASA, no wake. Longer -> Scully, or
+# SASHA if Scully does not wake. Energy alone would put the cutoff at ~30 min (brain vault
+# self-hosted-brain-sovereignty/context/transcription-energy-per-host-2026-12.md), but a
+# ~29-min job holds the T1000 at 89-93 C for ~5 min at a reduced clock, so it was lowered
+# to 15 (Mario, 2026-12-21; gpu-broker-upgrade/context/mikasa-t1000-cooling-experiments-2026-12.md).
 # Setting TRANSCRIBE_GPU_HOST pins the host and skips the rule.
 #
 # MIKASA is always on and serves the
@@ -57,7 +58,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY="${TRANSCRIBE_PY:-python3}"
-MIKASA_MAX_S=$(( ${TRANSCRIBE_MIKASA_MAX_MIN:-30} * 60 ))
+MIKASA_MAX_S=$(( ${TRANSCRIBE_MIKASA_MAX_MIN:-15} * 60 ))
 if [ -n "${TRANSCRIBE_GPU_HOST:-}" ]; then
     HOST="$TRANSCRIBE_GPU_HOST"; CANDIDATES=("$HOST")
 else
